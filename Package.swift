@@ -13,16 +13,16 @@ let package = Package(
             targets: ["URL"]),
     ],
     dependencies: [
-        .package(name: "Stream"),
-        .package(name: "Log"),
-        .package(name: "Test"),
+        .package(
+            name: "Stream"),
+        .package(
+            name: "Test"),
     ],
     targets: [
         .target(
             name: "URL",
             dependencies: [
                 .product(name: "Stream", package: "stream"),
-                .product(name: "Log", package: "log"),
             ],
             swiftSettings: swift6),
     ]
