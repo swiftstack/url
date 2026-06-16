@@ -14,12 +14,15 @@ let package = Package(
     ],
     dependencies: [
         .package(
+            name: "ASCII"),
+        .package(
             name: "Stream"),
     ],
     targets: [
         .target(
             name: "URL",
             dependencies: [
+                .product(name: "ASCII", package: "ascii"),
                 .product(name: "Stream", package: "stream"),
             ]),
         .testTarget(

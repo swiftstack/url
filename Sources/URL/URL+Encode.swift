@@ -1,3 +1,4 @@
+import ASCII
 import Stream
 
 extension URL {
@@ -11,7 +12,7 @@ extension URL {
             try await stream.write(escaped)
         case \URL.query:
             if let query = self.query, query.values.count > 0 {
-                try await stream.write(.questionMark)
+                try await stream.write(.question)
                 try await query.encode(to: stream)
             }
         default:
@@ -36,7 +37,7 @@ extension URL.Query {
                 key,
                 allowedCharacters: .queryPartAllowed
             ))
-            result.append(.equal)
+            result.append(.equals)
             result.append(contentsOf: URL.encode(
                 value,
                 allowedCharacters: .queryPartAllowed
@@ -58,7 +59,7 @@ extension URL.Query {
                 key,
                 allowedCharacters: .queryPartAllowed
             ))
-            try await stream.write(.equal)
+            try await stream.write(.equals)
             try await stream.write(URL.encode(
                 value,
                 allowedCharacters: .queryPartAllowed

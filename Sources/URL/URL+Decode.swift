@@ -107,7 +107,7 @@ extension URL {
                 return
             }
             let pathEndIndex = bytes[index...].firstIndex(where: {
-                $0 == .questionMark || $0 == .hash
+                $0 == .question || $0 == .numberSign
             }) ?? bytes.endIndex
 
             var pathSlice = bytes[index..<pathEndIndex]
@@ -119,19 +119,19 @@ extension URL {
         }
 
         func parseQuery() throws {
-            guard bytes[index] == .questionMark else {
+            guard bytes[index] == .question else {
                 return
             }
             index += 1
             let queryEndIndex = bytes[index...].firstIndex(where: {
-                $0 == .hash
+                $0 == .numberSign
             }) ?? bytes.endIndex
             self.query = try Query(from: bytes[index..<queryEndIndex])
             index = queryEndIndex
         }
 
         func parseFragment() throws {
-            guard bytes[index] == .hash else {
+            guard bytes[index] == .numberSign else {
                 return
             }
             index += 1
@@ -183,7 +183,7 @@ extension URL.Query {
     {
         var values = [String: String]()
         for pair in bytes.split(separator: .ampersand) {
-            if var index = pair.firstIndex(of: .equal) {
+            if var index = pair.firstIndex(of: .equals) {
                 let name = try String(removingPercentEncoding: pair[..<index])
                 index += 1
                 guard index < bytes.endIndex else {
@@ -212,12 +212,12 @@ extension URL {
             try String(removingPercentEncoding: bytes)
         }
 
-        switch try await stream.consume(.questionMark) {
+        switch try await stream.consume(.question) {
         case true: url.query = try await Query.decode(from: stream)
         case false: url.query = nil
         }
 
-        switch try await stream.consume(.hash) {
+        switch try await stream.consume(.numberSign) {
         case true:
             url.fragment =
                 try await stream.read(allowedBytes: .fragment) { bytes in
@@ -267,7 +267,7 @@ extension URL.Query {
                 try await stream.read(allowedBytes: .queryPart) { bytes in
                     return try String(removingPercentEncoding: bytes)
                 }
-            guard try await stream.consume(.equal) else {
+            guard try await stream.consume(.equals) else {
                 throw URL.Error.invalidQuery
             }
             let value =

@@ -20,7 +20,7 @@ extension Punycode {
     public static func isEncoded<T: RandomAccessCollection>(domain: T) -> Bool
         where T.Element == UInt8, T.Index == Int
     {
-        return domain.split(separator: .dot).contains { $0.isPunycode }
+        return domain.split(separator: .period).contains { $0.isPunycode }
     }
 }
 
@@ -32,7 +32,7 @@ extension Punycode {
         var result = [UInt8]()
         for part in domain.split(separator: ".") {
             if !result.isEmpty {
-                result.append(.dot)
+                result.append(.period)
             }
             guard !part.isASCII else {
                 result.append(contentsOf: part.utf8)
@@ -47,9 +47,9 @@ extension Punycode {
         where T.Element == UInt8, T.Index == Int
     {
         var result = [UInt32]()
-        for part in domain.split(separator: .dot) {
+        for part in domain.split(separator: .period) {
             if result.count > 0 {
-                result.append(UInt32(UInt8.dot))
+                result.append(UInt32(UInt8.period))
             }
             guard part.isPunycode else {
                 result.append(contentsOf: part.map { UInt32($0) })
