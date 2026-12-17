@@ -24,6 +24,10 @@ let package = Package(
             dependencies: [
                 .product(name: "ASCII", package: "ascii"),
                 .product(name: "Stream", package: "stream"),
+            ],
+            swiftSettings: [
+                .enableExperimentalFeature("Lifetimes"),
+                .treatWarning("EmbeddedRestrictions", as: .error)
             ]),
         .testTarget(
             name: "Tests",
