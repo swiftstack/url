@@ -9,7 +9,10 @@ struct Constants {
 
 extension Set where Element == UInt8 {
     init(_ string: String) {
-        self = Set<UInt8>(ASCII(string))
+        self.init()
+        for byte in ASCII(string).span {
+            insert(byte)
+        }
     }
 
     static let letters = Set<UInt8>(

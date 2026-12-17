@@ -47,10 +47,10 @@ func percentDecoded(_ bytes: Span<UInt8>) throws -> UniqueArray<UInt8> {
 
 // MARK: ASCII
 
-typealias ASCII = [UInt8]
+typealias ASCII = UniqueArray<UInt8>
 
-extension Array where Element == UInt8 {
+extension UniqueArray where Element == UInt8 {
     init(_ value: String) {
-        self = [UInt8](value.utf8)
+        self = UniqueArray(capacity: value.utf8.count, copying: value.utf8)
     }
 }
