@@ -15,12 +15,15 @@ let package = Package(
     dependencies: [
         .package(
             name: "ASCII"),
+        .package(
+            name: "UniqueString"),
     ],
     targets: [
         .target(
             name: "URL",
             dependencies: [
                 .product(name: "ASCII", package: "ascii"),
+                .product(name: "UniqueString", package: "uniquestring"),
             ],
             swiftSettings: [
                 .enableExperimentalFeature("Lifetimes"),
@@ -30,6 +33,7 @@ let package = Package(
             name: "Tests",
             dependencies: [
                 .target(name: "URL"),
+                .product(name: "UniqueString", package: "uniquestring"),
             ]),
     ]
 )

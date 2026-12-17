@@ -1,29 +1,15 @@
-let hexchars: [UInt8] = [
-    .zero, .one, .two, .three, .four, .five, .six, .seven, .eight, .nine,
-    .A, .B, .C, .D, .E, .F
-]
+import ASCII
+import UniqueString
 
 extension URL {
+    /// Percent-encodes `bytes`, keeping the allowed ones.
     static func encode(
-        _ string: String,
+        _ bytes: Span<UInt8>,
         allowedCharacters: Set<UInt8>
-    ) -> [UInt8] {
-        guard !string.isEmpty else {
-            return []
-        }
-        var string = string
-        return string.withUTF8 { buffer in
-            return encode(buffer, allowedCharacters: allowedCharacters)
-        }
-    }
-
-    // TODO: Handle special cases & Opmtimize using ascii table
-    static func encode(
-        _ bytes: UnsafeBufferPointer<UInt8>,
-        allowedCharacters: Set<UInt8>
-    ) -> [UInt8] {
-        var result = [UInt8]()
-        for byte in bytes {
+    ) -> UniqueArray<UInt8> {
+        var result = UniqueArray<UInt8>(capacity: bytes.count)
+        for index in 0..<bytes.count {
+            let byte = bytes[index]
             if allowedCharacters.contains(byte) {
                 result.append(byte)
             } else {
@@ -34,77 +20,76 @@ extension URL {
         }
         return result
     }
-}
 
-extension URL {
-    static func decode<T: StringProtocol>(
-        _ string: T
-    ) throws -> String {
-        let encoded = try decode([UInt8](string.utf8))
-        return String(decoding: encoded, as: UTF8.self)
+    /// Percent-encodes the text, keeping the allowed bytes.
+    static func encode(
+        _ string: borrowing UniqueString,
+        allowedCharacters: Set<UInt8>
+    ) -> UniqueArray<UInt8> {
+        // `withUTF8Span` cannot return a noncopyable value, so the buffer
+        // is filled through a captured local.
+        var result = UniqueArray<UInt8>()
+        string.withUTF8Span { bytes in
+            result = encode(bytes, allowedCharacters: allowedCharacters)
+        }
+        return result
     }
 
-    static func decode<T: RandomAccessCollection>(
-        _ bytes: T
-    ) throws -> [UInt8] where T.Element == UInt8, T.Index == Int {
-        var result = [UInt8]()
-        result.reserveCapacity(bytes.count)
+    /// Percent-encodes the string, keeping the allowed bytes.
+    static func encode(
+        _ string: String,
+        allowedCharacters: Set<UInt8>
+    ) -> UniqueArray<UInt8> {
+        encode([UInt8](string.utf8).span, allowedCharacters: allowedCharacters)
+    }
 
-        var index = bytes.startIndex
-        while index < bytes.endIndex {
+    /// Decodes `%xx` escapes.
+    static func decode(_ bytes: Span<UInt8>) throws -> UniqueArray<UInt8> {
+        var result = UniqueArray<UInt8>(capacity: bytes.count)
+
+        var index = 0
+        while index < bytes.count {
             guard bytes[index] == .percent else {
                 result.append(bytes[index])
-                index += 1
+                index &+= 1
                 continue
             }
-            guard index + 3 <= bytes.endIndex else {
+            guard index &+ 3 <= bytes.count else {
                 throw URL.Error.invalidPath
             }
-            let hex1 = hexTable[Int(bytes[index + 1])]
-            let hex2 = hexTable[Int(bytes[index + 2])]
+            let hex1 = hexTable[Int(bytes[index &+ 1])]
+            let hex2 = hexTable[Int(bytes[index &+ 2])]
             guard (hex1 | hex2) & 0x80 == 0 else {
                 throw URL.Error.invalidPath
             }
-            result.append((hex1 << 4) + hex2)
-            index += 3
+            result.append((hex1 << 4) &+ hex2)
+            index &+= 3
         }
 
         return result
     }
+
+    /// Decodes `%xx` escapes in the text.
+    static func decode<T: StringProtocol>(
+        _ string: T
+    ) throws -> UniqueString {
+        let encoded = try decode([UInt8](string.utf8).span)
+        return UniqueString(copying: encoded.span)
+    }
 }
 
-private let hexTable: [UInt8] = [
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
-    0x08, 0x09, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+let hexchars = InlineArray<16, UInt8> { index in
+    index < 10
+        ? .zero &+ UInt8(index)
+        : .A &+ UInt8(index &- 10)
+}
 
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80
-]
+private let hexTable = InlineArray<256, UInt8> { index in
+    let byte = UInt8(truncatingIfNeeded: index)
+    switch byte {
+    case .zero...(.nine): return byte &- .zero
+    case .A...(.F): return byte &- .A &+ 10
+    case .a...(.f): return byte &- .a &+ 10
+    default: return 0x80
+    }
+}

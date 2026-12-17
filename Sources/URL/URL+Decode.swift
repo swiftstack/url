@@ -1,300 +1,244 @@
+import ASCII
+import UniqueString
+
+// MARK: - Scheme
 
 extension URL.Scheme {
-    static let httpBytes = [UInt8]("http".utf8)
-    static let httpsBytes = [UInt8]("https".utf8)
+    static let httpBytes = InlineArray<4, UInt8>(utf8: "http")
+    static let httpsBytes = InlineArray<5, UInt8>(utf8: "https")
 
-    public init?<T: RandomAccessCollection>(from bytes: T)
-        where T.Element == UInt8, T.Index == Int
-    {
-        switch bytes {
-        case _ where bytes.elementsEqual(URL.Scheme.httpBytes): self = .http
-        case _ where bytes.elementsEqual(URL.Scheme.httpsBytes): self = .https
-        default: return nil
-        }
-    }
-}
-
-extension URL {
-    enum State {
-        case scheme
-        case domain
-        case path
-        case query
-        case fragment
-    }
-
-    public init(_ url: String) throws {
-        self.scheme = nil
-        self.host = nil
-        self.fragment = nil
-
-        let bytes = [UInt8](url.utf8)
-        var index = bytes.startIndex
-
-        var state: State = .scheme
-        self.path = "/"
-        self.query = nil
-
-        func isValidDomainASCII(_ byte: UInt8) -> Bool {
-            switch byte {
-            case 45...46: return true
-            case 48...57: return true
-            case 65...90: return true
-            case 97...122: return true
-            default: return false
-            }
-        }
-
-        func isDigit(_ byte: UInt8) -> Bool {
-            return byte >= .zero && byte <= .nine
-        }
-
-        func parseScheme() throws {
-            guard let slashIndex = bytes.firstIndex(of: .slash) else {
-                return
-            }
-            guard slashIndex > 1,
-                slashIndex + 1 < bytes.endIndex,
-                bytes[slashIndex-1] == .colon,
-                bytes[slashIndex+1] == .slash else {
-                    return
-            }
-            guard let scheme = Scheme(from: bytes[...(slashIndex-2)]) else {
-                throw Error.invalidScheme
-            }
-            self.scheme = scheme
-            index = slashIndex + 2
-        }
-
-        func parseDomain() throws {
-            guard isValidDomainASCII(bytes[index]) else {
-                return
-            }
-
-            let domainEndIndex = bytes[index...].firstIndex(where: {
-                !isValidDomainASCII($0)
-            }) ?? bytes.endIndex
-
-            let slice = bytes[index..<domainEndIndex]
-            index = domainEndIndex
-
-            let domain = String(decoding: slice, as: UTF8.self)
-            var port: Int?
-
-            if index < bytes.endIndex && bytes[index] == .colon {
-                index += 1
-                port = try parsePort()
-            }
-            self.host = Host(address: domain, port: port)
-        }
-
-        func parsePort() throws -> Int {
-            var port = 0
-            while index < bytes.endIndex && isDigit(bytes[index]) {
-                port *= 10
-                port += Int(bytes[index] - .zero)
-                index += 1
-            }
-            guard port > 0 else {
-                throw Error.invalidPort
-            }
-            return port
-        }
-
-        func parsePath() throws {
-            guard bytes[index] == .slash else {
-                return
-            }
-            let pathEndIndex = bytes[index...].firstIndex(where: {
-                $0 == .question || $0 == .numberSign
-            }) ?? bytes.endIndex
-
-            var pathSlice = bytes[index..<pathEndIndex]
-            if pathSlice.count > 1 && pathSlice.last == .slash {
-                pathSlice = pathSlice.dropLast()
-            }
-            self.path = try String(removingPercentEncoding: pathSlice)
-            index = pathEndIndex
-        }
-
-        func parseQuery() throws {
-            guard bytes[index] == .question else {
-                return
-            }
-            index += 1
-            let queryEndIndex = bytes[index...].firstIndex(where: {
-                $0 == .numberSign
-            }) ?? bytes.endIndex
-            self.query = try Query(from: bytes[index..<queryEndIndex])
-            index = queryEndIndex
-        }
-
-        func parseFragment() throws {
-            guard bytes[index] == .numberSign else {
-                return
-            }
-            index += 1
-            self.fragment = String(decoding: bytes[index...], as: UTF8.self)
-        }
-
-        while index < bytes.endIndex {
-            switch state {
-            case .scheme:
-                try parseScheme()
-                state = .domain
-            case .domain:
-                try parseDomain()
-                state = .path
-            case .path:
-                try parsePath()
-                state = .query
-            case .query:
-                try parseQuery()
-                state = .fragment
-            case .fragment:
-                try parseFragment()
-                return
-            }
-        }
-    }
-}
-
-extension URL.Query {
-    public init(string: String) throws {
-        var values =  [String: String]()
-        for pair in string.components(separatedBy: "&") {
-            if let index = pair.firstIndex(of: "=") {
-                let valueIndex = pair.index(after: index)
-                guard valueIndex < pair.endIndex else {
-                    throw URL.Error.invalidQuery
-                }
-                let name = try URL.decode(pair[..<index])
-                let value = try URL.decode(pair[valueIndex...])
-                values[name] = value
-            }
-        }
-        self.values = values
-    }
-
-    // Used for decoding formEncoded body. TODO: use stream
-    public init<T: RandomAccessCollection>(from bytes: T) throws
-        where T.Element == UInt8, T.Index == Int
-    {
-        var values = [String: String]()
-        for pair in bytes.split(separator: .ampersand) {
-            if var index = pair.firstIndex(of: .equals) {
-                let name = try String(removingPercentEncoding: pair[..<index])
-                index += 1
-                guard index < bytes.endIndex else {
-                    throw URL.Error.invalidQuery
-                }
-                let value = try String(removingPercentEncoding: pair[index...])
-                values[name] = value
-            }
-        }
-        self.values = values
-    }
-}
-
-// Decode from Stream
-
-extension URL {
-    public static func decode<T: StreamReader>(
-        from stream: T
-    ) async throws -> Self {
-        var url = URL("")
-
-        url.scheme = nil
-        url.host = nil
-
-        url.path = try await stream.read(allowedBytes: .path) { bytes in
-            try String(removingPercentEncoding: bytes)
-        }
-
-        switch try await stream.consume(.question) {
-        case true: url.query = try await Query.decode(from: stream)
-        case false: url.query = nil
-        }
-
-        switch try await stream.consume(.numberSign) {
-        case true:
-            url.fragment =
-                try await stream.read(allowedBytes: .fragment) { bytes in
-                    try String(removingPercentEncoding: bytes)
-                }
+    public init?(from bytes: Span<UInt8>) {
+        switch bytes.count {
+        case 4 where bytesEqual(bytes, URL.Scheme.httpBytes.span):
+            self = .http
+        case 5 where bytesEqual(bytes, URL.Scheme.httpsBytes.span):
+            self = .https
         default:
-            url.fragment = nil
+            return nil
         }
-        return url
     }
 }
 
-extension URL.Host {
-    public static func decode<T: StreamReader>(
-        from stream: T
-    ) async throws -> Self {
-        let address =
-            try await stream.read(allowedBytes: .domain) { bytes -> String in
-                guard bytes.count > 0 else {
-                    throw URL.Error.invalidHost
-                }
-                switch Punycode.isEncoded(domain: bytes) {
-                case true: return Punycode.decode(domain: bytes)
-                case false: return String(decoding: bytes, as: UTF8.self)
-                }
-            }
+// MARK: - Parsing
 
-        guard try await stream.consume(.colon) else {
-            return .init(address: address, port: nil)
+/// Where each component of a URL is, found in one pass.
+///
+/// A separate value type on purpose: the fields of `URL` are `~Copyable`, and
+/// assigning them from inside mutating methods made the Embedded compiler
+/// specialize their setters into fragile functions that reference private
+/// symbols (a SIL verifier failure). The parser only records ranges, and the
+/// URL is built once, in its initializer.
+private struct Parser: ~Escapable {
+    let bytes: Span<UInt8>
+    var index = 0
+    var scheme: URL.Scheme?
+    var port: Int?
+    var host: Range<Int>?
+    var path: Range<Int>?
+    var query: Range<Int>?
+    var fragment: Range<Int>?
+
+    @_lifetime(copy bytes)
+    init(bytes: Span<UInt8>) {
+        self.bytes = bytes
+    }
+
+    mutating func parse() throws {
+        try parseScheme()
+        try parseDomain()
+        try parsePath()
+        try parseQuery()
+        try parseFragment()
+    }
+
+    private mutating func parseScheme() throws {
+        guard let slash = firstIndex(of: .slash, in: bytes) else { return }
+        guard slash > 1,
+              slash &+ 1 < bytes.count,
+              bytes[slash &- 1] == .colon,
+              bytes[slash &+ 1] == .slash
+        else {
+            return
         }
+        guard let scheme = URL.Scheme(from: bytes.extracting(0..<(slash &- 1)))
+        else {
+            throw URL.Error.invalidScheme
+        }
+        self.scheme = scheme
+        index = slash &+ 2
+    }
 
-        guard let port = try await stream.parse(Int.self) else {
+    private mutating func parseDomain() throws {
+        guard index < bytes.count, isValidDomainASCII(bytes[index]) else {
+            return
+        }
+        let start = index
+        while index < bytes.count, isValidDomainASCII(bytes[index]) {
+            index &+= 1
+        }
+        host = start..<index
+
+        guard index < bytes.count, bytes[index] == .colon else { return }
+        index &+= 1
+        var port = 0
+        while index < bytes.count, isDigit(bytes[index]) {
+            port = port &* 10 &+ Int(bytes[index] &- .zero)
+            index &+= 1
+        }
+        guard port > 0 else {
             throw URL.Error.invalidPort
         }
-        return .init(address: address, port: port)
+        self.port = port
+    }
+
+    private mutating func parsePath() throws {
+        guard index < bytes.count, bytes[index] == .slash else { return }
+        let start = index
+        while index < bytes.count,
+              bytes[index] != .question,
+              bytes[index] != .numberSign {
+            index &+= 1
+        }
+        var end = index
+        // A trailing slash is not part of the resource name.
+        if end &- start > 1, bytes[end &- 1] == .slash {
+            end &-= 1
+        }
+        path = start..<end
+    }
+
+    private mutating func parseQuery() throws {
+        guard index < bytes.count, bytes[index] == .question else { return }
+        index &+= 1
+        let start = index
+        while index < bytes.count, bytes[index] != .numberSign {
+            index &+= 1
+        }
+        query = start..<index
+    }
+
+    private mutating func parseFragment() throws {
+        guard index < bytes.count, bytes[index] == .numberSign else { return }
+        index &+= 1
+        fragment = index..<bytes.count
     }
 }
+
+extension URL {
+    public init(_ string: borrowing String) throws {
+        try self.init(string.utf8Span.span)
+    }
+
+    /// Parses a URL from its UTF-8 bytes.
+    ///
+    /// [scheme "://"] [host [":" port]] [path] ["?" query] ["#" fragment],
+    /// each part optional and parsed in that order.
+    ///
+    /// Every field is assigned once from a helper: a `~Copyable` field cannot
+    /// be initialized conditionally, and assigning it inside the parser made
+    /// the Embedded compiler specialize its setter into a fragile function.
+    public init(_ bytes: Span<UInt8>) throws {
+        // All the work that can throw happens before `self` is touched: a
+        // ~Copyable init may not leave `self` half-built, and every field is
+        // then initialized exactly once, with no setter involved.
+        var parser = Parser(bytes: bytes)
+        try parser.parse()
+
+        let decodedPath = try parser.path.map {
+            try percentDecoded(bytes.extracting($0))
+        }
+        let decodedFragment = try parser.fragment.map {
+            try percentDecoded(bytes.extracting($0))
+        }
+        let query = try parser.query.map {
+            try Query(bytes.extracting($0))
+        }
+
+        self.scheme = parser.scheme
+        self._host = Self.host(bytes, at: parser.host)
+        self.port = parser.port
+        self._path = switch consume decodedPath {
+        case .some(let bytes): UniqueString(copying: bytes.span)
+        case .none: UniqueString(decoding: "/".utf8)
+        }
+        self._query = switch consume query {
+        case .some(let query): query
+        case .none: Query()
+        }
+        self._fragment = switch consume decodedFragment {
+        case .some(let bytes): UniqueString(copying: bytes.span)
+        case .none: UniqueString()
+        }
+    }
+
+    private static func host(_ bytes: Span<UInt8>, at range: Range<Int>?) -> UniqueString {
+        guard let range else { return UniqueString() }
+        return UniqueString(copying: bytes.extracting(range))
+    }
+
+
+
+}
+
+// MARK: - Query
 
 extension URL.Query {
-    public static func decode<T: StreamReader>(
-        from stream: T
-    ) async throws -> Self {
-        var values =  [String: String]()
-
-        while true {
-            let name =
-                try await stream.read(allowedBytes: .queryPart) { bytes in
-                    return try String(removingPercentEncoding: bytes)
-                }
-            guard try await stream.consume(.equals) else {
-                throw URL.Error.invalidQuery
+    /// Parses `name=value&name=value`.
+    public init(_ bytes: Span<UInt8>) throws {
+        self.init()
+        var start = 0
+        var index = 0
+        while index <= bytes.count {
+            guard index == bytes.count || bytes[index] == .ampersand else {
+                index &+= 1
+                continue
             }
-            let value =
-                try await stream.read(allowedBytes: .queryPart) { bytes in
-                    return try String(removingPercentEncoding: bytes)
-                }
-
-            values[name] = value
-
-            guard try await stream.consume(.ampersand) else {
-                break
-            }
+            try appendPair(bytes.extracting(start..<index))
+            start = index &+ 1
+            index &+= 1
         }
+    }
 
-        return .init(values: values)
+    private mutating func appendPair(_ pair: Span<UInt8>) throws {
+        var equals = -1
+        for index in 0..<pair.count where pair[index] == .equals {
+            equals = index
+            break
+        }
+        // A pair without a value separator is not a field, as before.
+        guard equals >= 0 else { return }
+        guard equals &+ 1 < pair.count else {
+            throw URL.Error.invalidQuery
+        }
+        let name = try UniqueString(
+            removingPercentEncoding: pair.extracting(0..<equals))
+        let value = try UniqueString(
+            removingPercentEncoding: pair.extracting((equals &+ 1)..<pair.count))
+        _pairs.append(Pair(name: name, value: value))
     }
 }
 
-extension String {
-    public init<T>(removingPercentEncoding bytes: T) throws
-        where T: RandomAccessCollection, T.Element == UInt8, T.Index == Int
-    {
-        switch bytes.contains(.percent) {
-        case false:
-            self = String(decoding: bytes, as: UTF8.self)
-        case true:
-            let decoded = try URL.decode(bytes)
-            self = String(decoding: decoded, as: UTF8.self)
-        }
+// MARK: - Byte helpers
+
+@inline(always)
+func isValidDomainASCII(_ byte: UInt8) -> Bool {
+    switch byte {
+    case 45...46: return true
+    case 48...57: return true
+    case 65...90: return true
+    case 97...122: return true
+    default: return false
     }
+}
+
+@inline(always)
+func isDigit(_ byte: UInt8) -> Bool {
+    byte >= .zero && byte <= .nine
+}
+
+func firstIndex(of byte: UInt8, in bytes: Span<UInt8>) -> Int? {
+    for index in 0..<bytes.count where bytes[index] == byte {
+        return index
+    }
+    return nil
 }

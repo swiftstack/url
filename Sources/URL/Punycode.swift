@@ -1,8 +1,10 @@
+import ASCII
+import UniqueString
 
 extension Punycode {
-    public static func encode(domain: String) -> String {
-        let result: [UInt8] = encode(domain: domain)
-        return String(decoding: result, as: UTF8.self)
+    public static func encode(domain: String) -> UniqueString {
+        let result: UniqueArray<UInt8> = encode(domain: domain)
+        return UniqueString(taking: result)
     }
 
     public static func decode(domain: String) -> String {
@@ -24,20 +26,22 @@ extension Punycode {
 }
 
 extension Punycode {
-    public static func encode<T: StringProtocol>(domain: T) -> [UInt8] {
+    public static func encode<T: StringProtocol>(
+        domain: T
+    ) -> UniqueArray<UInt8> {
         if domain.isASCII || domain.isPunycode {
-            return [UInt8](domain.utf8)
+            return UniqueArray(copying: [UInt8](domain.utf8).span)
         }
-        var result = [UInt8]()
+        var result = UniqueArray<UInt8>()
         for part in domain.split(separator: ".") {
             if !result.isEmpty {
                 result.append(.period)
             }
             guard !part.isASCII else {
-                result.append(contentsOf: part.utf8)
+                result.append(copying: part.utf8)
                 continue
             }
-            result.append(contentsOf: encode(part))
+            result.append(copying: encode(part).span)
         }
         return result
     }
@@ -54,7 +58,9 @@ extension Punycode {
                 result.append(contentsOf: part.map { UInt32($0) })
                 continue
             }
-            result.append(contentsOf: decode(part))
+            for element in decode(part) {
+                result.append(element)
+            }
         }
         return String(decoding: result, as: UTF32.self)
     }
@@ -70,8 +76,11 @@ public struct Punycode {
     private static let damp = 700
     private static let initialBias = 72
     private static let initialN = 0x80
-    private static let characters = [UInt8](
-        "abcdefghijklmnopqrstuvwxyz0123456789".utf8)
+    private static let characters = InlineArray<36, UInt8> { index in
+        index < 26
+            ? .a &+ UInt8(index)
+            : .zero &+ UInt8(index &- 26)
+    }
     private static let asciiPrefix = [UInt8](prefix.utf8)
 
     private static func encode(digit index: Int) -> UInt8 {
@@ -101,9 +110,12 @@ public struct Punycode {
         return k + (base - tmin + 1) * delta / (delta + skew)
     }
 
-    private static func encode<T: StringProtocol>(_ input: T) -> [UInt8] {
+    private static func encode<T: StringProtocol>(
+        _ input: T
+    ) -> UniqueArray<UInt8> {
         let input = [UnicodeScalar](input.unicodeScalars)
-        var output = asciiPrefix
+        var output = UniqueArray<UInt8>(capacity: input.count &+ 8)
+        output.append(copying: asciiPrefix.span)
 
         var handled = 0
         for unicodeScalar in input where unicodeScalar.isASCII {
@@ -178,14 +190,14 @@ public struct Punycode {
 
     private static func decode<T: RandomAccessCollection>(
         _ input: T
-    ) -> [UInt32] where T.Element == UInt8, T.Index == Int {
-        var output = [UInt32]()
+    ) -> UniqueArray<UInt32> where T.Element == UInt8, T.Index == Int {
+        var output = UniqueArray<UInt32>(capacity: input.count)
 
         var index = input.startIndex + 4
 
         if let delimeter = input.lastIndex(of: .delimeter), delimeter > index {
             let basic = input[index..<delimeter].map { UInt32($0) }
-            output.append(contentsOf: basic)
+            output.append(copying: basic.span)
             index = delimeter + 1
         }
 
