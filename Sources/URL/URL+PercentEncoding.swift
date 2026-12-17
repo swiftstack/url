@@ -40,7 +40,7 @@ extension URL {
         _ string: String,
         allowedCharacters: Set<UInt8>
     ) -> UniqueArray<UInt8> {
-        encode([UInt8](string.utf8).span, allowedCharacters: allowedCharacters)
+        encode(string.utf8Span.span, allowedCharacters: allowedCharacters)
     }
 
     /// Decodes `%xx` escapes.
@@ -67,14 +67,6 @@ extension URL {
         }
 
         return result
-    }
-
-    /// Decodes `%xx` escapes in the text.
-    static func decode<T: StringProtocol>(
-        _ string: T
-    ) throws -> UniqueString {
-        let encoded = try decode([UInt8](string.utf8).span)
-        return UniqueString(copying: encoded.span)
     }
 }
 
