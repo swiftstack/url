@@ -5,7 +5,10 @@ let package = Package(
     name: "URL",
     platforms: [
         .iOS(.v27),
+        .tvOS(.v27),
         .macOS(.v27),
+        .watchOS(.v27),
+        .visionOS(.v27),
     ],
     products: [
         .library(
