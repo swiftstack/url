@@ -1,4 +1,3 @@
-import Stream
 
 extension URL.Scheme {
     static let httpBytes = [UInt8]("http".utf8)

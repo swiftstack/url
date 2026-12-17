@@ -1,4 +1,3 @@
-import Stream
 
 extension Punycode {
     public static func encode(domain: String) -> String {

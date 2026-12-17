@@ -1,4 +1,3 @@
-import Stream
 
 struct Constants {
     static let lineEnd: [UInt8] = [.cr, .lf]
