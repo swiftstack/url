@@ -43,6 +43,16 @@ public struct URL: ~Copyable {
             self._pairs = UniqueArray()
         }
 
+        /// The pairs of a dictionary, in its order.
+        public init(values: [String: String]) {
+            self.init()
+            for (name, value) in values {
+                _pairs.append(Pair(
+                    name: UniqueString(decoding: name.utf8),
+                    value: UniqueString(decoding: value.utf8)))
+            }
+        }
+
         public var count: Int { _pairs.count }
 
         public var isEmpty: Bool { _pairs.isEmpty }
@@ -56,6 +66,16 @@ public struct URL: ~Copyable {
                 if matched { return index }
             }
             return nil
+        }
+
+        /// A copy of the name at `index`.
+        public func name(at index: Int) -> UniqueString {
+            _pairs[index].name.clone()
+        }
+
+        /// A copy of the value at `index`.
+        public func value(at index: Int) -> UniqueString {
+            _pairs[index].value.clone()
         }
 
         /// A copy of the value for `name`, or nil.
@@ -110,10 +130,12 @@ public struct URL: ~Copyable {
     /// Empty when there is no host.
     public var host: UniqueString {
         _read { yield _host }
+        _modify { yield &_host }
     }
 
     public var path: UniqueString {
         _read { yield _path }
+        _modify { yield &_path }
     }
 
     /// Empty when there is no query.
@@ -200,6 +222,21 @@ extension URL {
         }
     }
 
+    /// Writes the path, percent-encoded.
+    public func writePath(to output: inout UniqueArray<UInt8>) {
+        output.append(copying: URL.encode(
+            _path,
+            allowedCharacters: .pathAllowed
+        ).span)
+    }
+
+    /// Writes `?query`, percent-encoded, when there is a query.
+    public func writeQuery(to output: inout UniqueArray<UInt8>) {
+        guard !_query.isEmpty else { return }
+        output.append(.question)
+        _query.write(to: &output)
+    }
+
     /// The URL as text.
     public func string() -> UniqueString {
         var output = UniqueArray<UInt8>()
@@ -209,6 +246,13 @@ extension URL {
 }
 
 extension URL.Query {
+    /// The pairs as `name=value&name=value`, percent-encoded.
+    public func encode() -> UniqueArray<UInt8> {
+        var output = UniqueArray<UInt8>()
+        write(to: &output)
+        return output
+    }
+
     /// Writes the pairs as `name=value&name=value`, percent-encoded.
     public func write(to output: inout UniqueArray<UInt8>) {
         for index in 0..<_pairs.count {
